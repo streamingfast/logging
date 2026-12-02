@@ -125,6 +125,18 @@ We provide the package `zapx` as a way to add some helpers that are called mostl
 
 - `zapx.Secret(<name>, <value>)` print the string redacted as `***` plus its last 4 characters (`***WXYZ`), or only `***` when shorter than 12 characters, see [test cases](./zapx/secrets_test.go) to "see" how it looks like.
 - `zapx.SecretPrefixed(<name>, <value>)` same as `zapx.Secret` but keeps the type prefix of known-format API keys (`sk_live_***WXYZ`), never use it for passwords or passphrases.
+- `zapx.ReflectRedacted(<name>, <value>)` logs a whole struct (e.g. a config) with every field tagged `redact:"secret"` masked like `zapx.Secret` (`***` for non-string fields), through nested structs, pointers, slices and maps while honoring `json` names. `zap.Reflect`/`zap.Any` serialize through JSON and never call `String()`, so without it a secret field of a logged struct is written in clear text. `zapx.RedactedValue(<value>)` returns the masked copy for use with other fields.
+
+  ```go
+  type Config struct {
+      Endpoint string `json:"endpoint"`
+      APIKey   string `json:"api_key" redact:"secret"`
+  }
+
+  logger.Info("starting", zapx.ReflectRedacted("config", cfg)) // {"config":{"endpoint":"...","api_key":"***WXYZ"}}
+  ```
+
+- `zapx.StringRedacted(<name>, <value>)`, `zapx.StringPrefixedRedacted(<name>, <value>)`, their shortcuts `zapx.Redacted` and `zapx.RedactedPrefixed` (as `zapx.Secret` and `zapx.SecretPrefixed` are for the `Secret*` ones), `zapx.RedactedString` and `zapx.RedactedPrefixedString` are the canonical names, `zapx.Secret*` above are kept as aliases of them so both vocabularies can be used.
 
 ## Contributing
 
