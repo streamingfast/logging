@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+* `zapx.ReflectRedacted(name, value)` and `zapx.RedactedValue(value)` log a whole struct (e.g. a config) with every field tagged `redact:"secret"` masked like `zapx.SecretString` (`***` for non-string fields), recursing through nested and embedded structs, pointers, interfaces, slices and maps and honoring `json` names. Previously `zap.Reflect("config", cfg)` serialized secret fields in clear text. Unserializable values are replaced by a placeholder instead of panicking.
+* `zapx.StringRedacted`, `zapx.StringPrefixedRedacted`, their shortcuts `zapx.Redacted` and `zapx.RedactedPrefixed`, `zapx.RedactedString` and `zapx.RedactedPrefixedString` are the new canonical names of `zapx.Secret`, `zapx.SecretPrefixed`, `zapx.SecretString` and `zapx.SecretPrefixedString`, which are kept as aliases.
 * `zapx.SecretPrefixed(name, value)` and `zapx.SecretPrefixedString` redact known-format API keys while keeping their type prefix visible (`sk_live_***WXYZ`). The prefix is up to 2 segments of 1 to 5 ASCII letters followed by `_` and is kept only when at least 12 characters remain after it. Never use them for passwords or passphrases.
 
 ### Changed
