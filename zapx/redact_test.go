@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -163,6 +164,94 @@ func TestReflectRedacted_JSONEncoderOutput(t *testing.T) {
 
 	assert.NotContains(t, out.String(), fakeSecret)
 	assert.Contains(t, out.String(), `"pw":"`+fakeMasked+`"`)
+}
+
+// countingValue counts how many times it is JSON marshaled, i.e. how many times
+// RedactedValue ran on it.
+type countingValue struct {
+	calls *atomic.Int32
+	Key   string `json:"key" redact:"secret"`
+}
+
+func (c countingValue) MarshalJSON() ([]byte, error) {
+	c.calls.Add(1)
+	return json.Marshal(struct {
+		Key string `json:"key"`
+	}{c.Key})
+}
+
+func newJSONLogger(out *bytes.Buffer, level zapcore.Level) *zap.Logger {
+	cfg := zap.NewProductionEncoderConfig()
+	cfg.TimeKey = ""
+
+	return zap.New(zapcore.NewCore(zapcore.NewJSONEncoder(cfg), zapcore.AddSync(out), level))
+}
+
+func TestReflectRedacted_LazyWhenLevelDisabled(t *testing.T) {
+	var out bytes.Buffer
+	logger := newJSONLogger(&out, zap.InfoLevel)
+
+	calls := &atomic.Int32{}
+	logger.Debug("skipped", ReflectRedacted("config", countingValue{calls: calls, Key: fakeSecret}))
+
+	assert.Zero(t, calls.Load(), "redaction must not run for a disabled level")
+	assert.Empty(t, out.String())
+
+	logger.Info("shown", ReflectRedacted("config", countingValue{calls: calls, Key: fakeSecret}))
+
+	assert.Positive(t, calls.Load(), "redaction must run when the entry is encoded")
+	assert.NotContains(t, out.String(), fakeSecret)
+	assert.Contains(t, out.String(), `"config":"***"`, "custom marshaler holding secrets is masked entirely")
+}
+
+func TestReflectRedacted_ReadAtEncodeTime(t *testing.T) {
+	var out bytes.Buffer
+	logger := newJSONLogger(&out, zap.InfoLevel)
+
+	cfg := newRedactConfig()
+	field := ReflectRedacted("config", &cfg)
+	cfg.Plain = "changed"
+	logger.Info("starting", field)
+
+	assert.Contains(t, out.String(), `"plain":"changed"`)
+	assert.NotContains(t, out.String(), fakeSecret)
+}
+
+func TestReflectRedacted_MatchesEagerOutput(t *testing.T) {
+	values := map[string]any{
+		"config": newRedactConfig(),
+		"html":   map[string]string{"k": "<a&b>"},
+		"nil":    nil,
+		"scalar": 42,
+		"bad":    make(chan int),
+	}
+
+	for name, value := range values {
+		t.Run(name, func(t *testing.T) {
+			var lazy, eager bytes.Buffer
+			newJSONLogger(&lazy, zap.InfoLevel).Info("msg", ReflectRedacted("v", value))
+			newJSONLogger(&eager, zap.InfoLevel).Info("msg", zap.Reflect("v", RedactedValue(value)))
+
+			assert.Equal(t, eager.String(), lazy.String())
+			assert.NotContains(t, lazy.String(), fakeSecret)
+		})
+	}
+}
+
+func TestReflectRedacted_ConsoleEncoder(t *testing.T) {
+	var lazy, eager bytes.Buffer
+	cfg := zap.NewProductionEncoderConfig()
+	cfg.TimeKey = ""
+
+	newLogger := func(out *bytes.Buffer) *zap.Logger {
+		return zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(cfg), zapcore.AddSync(out), zap.InfoLevel))
+	}
+
+	newLogger(&lazy).Info("msg", ReflectRedacted("config", newRedactConfig()))
+	newLogger(&eager).Info("msg", zap.Reflect("config", RedactedValue(newRedactConfig())))
+
+	assert.Equal(t, eager.String(), lazy.String())
+	assert.NotContains(t, lazy.String(), fakeSecret)
 }
 
 func TestRedactAliases(t *testing.T) {

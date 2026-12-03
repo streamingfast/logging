@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 const (
@@ -79,12 +80,38 @@ func RedactedValue(v any) (out any) {
 // ReflectRedacted creates a zap field named name holding v with every field tagged
 // `redact:"secret"` masked, see [RedactedValue] for the exact rules.
 //
+// The redaction is lazy: [RedactedValue] (JSON round-trip and redaction walk) runs only
+// when the entry is actually encoded, so a log call below the enabled level costs no more
+// than building the field. The trade-off is that v is read at encode time, not at call
+// time: mutating v (or what it points to) between the call and the encoding of the entry
+// is visible in the output, and v must not be mutated concurrently with the logging call.
+// Encoders that do not serialize the value (e.g. an in-memory observer) get a value that
+// masks itself when marshaled to JSON.
+//
 // Example:
 //
 //	logger.Info("starting", zapx.ReflectRedacted("config", cfg))
 //	// Logs: {"config": {"endpoint": "...", "key": "***WXYZ"}}
 func ReflectRedacted(name string, v any) zap.Field {
-	return zap.Reflect(name, RedactedValue(v))
+	return zap.Field{Key: name, Type: zapcore.ReflectType, Interface: lazyRedacted{value: v}}
+}
+
+// lazyRedacted defers [RedactedValue] to the moment its JSON representation is requested.
+type lazyRedacted struct {
+	value any
+}
+
+// MarshalJSON implements [json.Marshaler]. It disables HTML escaping, like zap's reflected
+// encoder does, so the output is identical to marshaling the eager [RedactedValue] result.
+func (l lazyRedacted) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(RedactedValue(l.value)); err != nil {
+		return nil, err
+	}
+
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
 // redactData walks the Go value alongside its generic JSON representation data and returns
