@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+* `zapx.ReflectRedacted` is now lazy: the redaction runs only when the entry is encoded, so it costs nothing when the log level is disabled. The output is unchanged, but the value is now read at encode time rather than at call time, so mutating it in between is visible.
 * Bumped the minimum Go version to 1.26.
 * `zapx.Secret` and `zapx.SecretString` no longer show 25% of the head and 10% of the tail of the secret, which exposed large parts of long keys (e.g. `sk_live_` plus the account id of a Stripe key). They now print `***` plus the last 4 characters, or only `***` when the secret is shorter than 12 characters. The mask has a fixed length so the secret length is no longer revealed.
 
